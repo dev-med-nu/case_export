@@ -1,12 +1,16 @@
-"""手術予定表発行の全患者の Excel を、デスクトップ\\症例ファイル に 001.xls から連番で保存する（第 3 段階・自動）。
+"""手術予定表発行の全患者の Excel を、選んだフォルダ（初めはデスクトップ\\症例ファイル）に 001.xls から
+連番で保存する（第 3 段階・自動）。
 
 使い方（院内の Windows 端末で、電子カルテを開いた状態で）:
-  1. main.exe を起動する（前回の NNN.xls を消してよいか聞かれるので Enter）
+  1. main.exe を起動すると、ウィンドウが開く。保存先を確かめて（変えるときは「参照…」）「開始」を押す。
+     選んだ保存先は main.exe と同じフォルダの save_folder.txt に記録し、次回もそこから始める。
+     保存先に前回の NNN.xls があれば、消してよいか聞かれる（既定は「いいえ」）
   2. 手術予定表発行ダイアログを手で開く（「手術依頼箋出力」ボタン。先に開いておいてもよい）
-  3. 1 行目の位置を測る（マウスを置いて Enter）。ふだんは毎回測り、settings.json は読みも作りもしない
-     （週ごとにダイアログの大きさが変わるため）。main_settings.bat（main.exe --settings）から起動したときだけ、
-     settings.json があれば使い、なければ測って記録する（拡大率が変わったら測り直す）
-  4. Enter で開始すると、1 行目を選んで一覧の色から行の高さと人数を読み取り、
+  3. 1 行目の位置を測る（このウィンドウをクリックしてから、マウスを 1 行目に置いて Enter）。
+     ふだんは毎回測り、settings.json は読みも作りもしない（週ごとにダイアログの大きさが変わるため）。
+     main_settings.bat（main.exe --settings）から起動したときだけ、settings.json があれば使い、
+     なければ測って記録する（拡大率が変わったら測り直す）
+  4. 「自動処理を開始」を押すと、1 行目を選んで一覧の色から行の高さと人数を読み取り、
      1 行目から順に右クリック →「発行プレビュー」→ 保存して Excel を閉じるを人数分繰り返す。
      右クリックは、2 行目で試して使えれば、カーソルを一瞬だけその行へ移して固定し、患者一覧へ右クリックの
      知らせを送って戻す（カーソルを一瞬借りる方法。処理中にマウスやほかの画面を使える）。
@@ -14,19 +18,28 @@
 ダイアログに患者一覧が見つからないときは、第 2 段階の半自動（Excel を見張って保存するだけ）に切り替える。
 
 画面には保存したファイル名と件数だけを出し、患者名は出さない。
+「中止」（半自動では「終了」）やウィンドウの × は、黒い画面での Ctrl+C と同じ知らせをメインの処理に送る。
 """
 
 from __future__ import annotations
 
+import _thread
+import gc
 import hashlib
 import json
 import math
+import queue
 import re
+import signal
 import sys
+import tempfile
+import threading
 import time
 import traceback
 import warnings
 from pathlib import Path
+
+VERSION = "0.3.0"
 
 TEMPLATE_PATH = r"C:\SSI\Excel\手術\手術依頼箋.xls"
 DATA_SHEET = "データ"  # 電子カルテが値を書き込むシート
@@ -50,6 +63,10 @@ SETTINGS_VERSION = 2  # 1 は行番号を数えて測っていた形式（測り
 SETTINGS_KEYS = ("dpi", "x", "y")
 SETTINGS_OPTION = "--settings"  # これを付けて起動したときだけ settings.json を使う（main_settings.bat）
 SETTINGS_BAT = "main_settings.bat"
+FOLDER_RECORD = "save_folder.txt"  # 選んだ保存先（main.exe と同じフォルダ。--settings がなくても使う）
+ERROR_LOG = "error_log.txt"  # 思わぬエラーの種類と場所（main.exe と同じフォルダ。メッセージは書かない）
+GUI_TIMEOUT = 30       # ウィンドウが開くまで待つ秒数
+CONFIRM_DELAY_MS = 500  # 「自動処理を開始」を押せるようになるまでの間（Enter の続けての押しで素通りしないように）
 MIN_ROW_HEIGHT = 5   # これより低い行は読み間違いとみなす
 # 患者一覧の色の読み取り（横一列ごとの「一番多い色」を上から並べて、行・区切り線・下の空きを見分ける）
 BORDER_INSET = 3      # 一覧の外枠として読み飛ばす幅（px）
@@ -289,6 +306,122 @@ def load_settings(path):
     return data
 
 
+def load_folder_record(path):
+    """記録した保存先を読む。ない・空・壊れている・絶対パスでなければ None。
+
+    メモ帳で直されても読めるように、BOM 付きの UTF-8 も受け付け、前後の空白を除く。
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig").strip()
+    except (OSError, ValueError):
+        return None
+    if not text:
+        return None
+    folder = Path(text)
+    return folder if folder.is_absolute() else None
+
+
+def save_folder_record(path, folder):
+    """保存先を記録する（書けなければ OSError）。"""
+    Path(path).write_text(f"{folder}\n", encoding="utf-8")
+
+
+def initial_folder(record_path, default):
+    """起動したときの保存先と、知らせる文（なければ None）。記録したフォルダがなくなっていたら既定に戻す。"""
+    folder = load_folder_record(record_path)
+    if folder is None or folder == Path(default):
+        return Path(default), None
+    if folder.is_dir():
+        return folder, None
+    return Path(default), f"前回の保存先（{folder}）が見つからないので、{default} に戻しました"
+
+
+def check_folder(folder, default):
+    """保存先に使えるか確かめる。使えなければ理由、使えれば None。
+
+    フォルダを作るのは既定（デスクトップ\\症例ファイル）のときだけ。書き込めるかは一時ファイルを作って試す。
+    """
+    folder = Path(folder)
+    try:
+        if not folder.is_dir():
+            if folder != Path(default):
+                return "保存先のフォルダが見つかりません"
+            folder.mkdir()
+        with tempfile.TemporaryFile(dir=folder):
+            pass
+    except OSError as e:
+        return f"保存先のフォルダに書き込めません（{type(e).__name__}）"
+    return None
+
+
+def delete_message(folder, old):
+    """前回のファイルを消してよいか聞く文。old は numbered_files の結果（空でない）。"""
+    return (f"保存先のフォルダ\n{folder}\nに、前回のファイルが {len(old)} 件あります"
+            f"（{old[0].name} ～ {old[-1].name}）。\n\n削除して始めますか？")
+
+
+def rects_overlap(a, b):
+    """画面の矩形 (左, 上, 右, 下) どうしが重なるか（辺が接するだけなら重ならない）。"""
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def error_report(exc_type, tb):
+    """error_log.txt に書く文。例外の種類と場所（ファイル・行・関数）だけで、メッセージとソースの行は書かない。
+
+    COM のエラーのメッセージには Excel の中身が入り得るため（画面の表示も種類名だけにしている）。
+    """
+    lines = [f"{time.strftime('%Y-%m-%d %H:%M:%S')} case-export v{VERSION}",
+             getattr(exc_type, "__name__", str(exc_type))]
+    lines += [f'  File "{f.filename}", line {f.lineno}, in {f.name}'  # ソースの行は書かない
+              for f in traceback.extract_tb(tb)]
+    return "\n".join(lines) + "\n\n"
+
+
+def log_error(exc_type, tb):
+    """思わぬエラーを error_log.txt に追記する。書けなくても止めない。"""
+    try:
+        with open(program_dir() / ERROR_LOG, "a", encoding="utf-8") as f:
+            f.write(error_report(exc_type, tb))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class QueueWriter:
+    """print の文字をウィンドウへ送る書き手（待ち行列に積むだけ。どのスレッドから書いても例外を出さない）。
+
+    黒い画面があるとき（python で直接起動したとき）は、そちらにも書く。
+    """
+
+    encoding = "utf-8"
+    errors = "replace"
+
+    def __init__(self, output, original=None):
+        self.output = output
+        self.original = original
+
+    def write(self, text):
+        try:
+            self.output.put(str(text))
+        except Exception:  # noqa: BLE001
+            pass
+        if self.original is not None:
+            try:
+                self.original.write(text)
+            except Exception:  # noqa: BLE001
+                pass
+        return len(text)
+
+    def flush(self):
+        if self.original is not None:
+            try:
+                self.original.flush()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def isatty(self):
+        return False
+
+
 def call(fn, tries=20, wait=0.25):
     """COM の呼び出し。Excel が取り込み中なら少し待ってやり直す。"""
     global busy_rejections
@@ -317,16 +450,37 @@ def desktop_dir():
     return Path(buf.value)
 
 
-def prepare_folder(folder):
-    folder.mkdir(exist_ok=True)
-    old = numbered_files(folder)
-    if not old:
-        return
-    print(f"前回のファイルが {len(old)} 件あります（{old[0].name} ～ {old[-1].name}）。")
-    input("Enter で削除して開始します（やめるときは Ctrl+C）: ")
-    for path in old:
-        path.unlink()
-    print(f"{len(old)} 件削除しました。")
+def choose_folder(default):
+    """「開始」が押されるまで待ち、使える保存先を返す。前回の NNN.xls は確かめてから削除する。
+
+    使えないとき・削除しないとき・削除できなかったときは、保存先を選び直せる状態に戻る。
+    """
+    while True:
+        folder = UI.wait_start()
+        print(f"保存先: {folder}")
+        problem = check_folder(folder, default)
+        if problem:
+            print(f"※ {problem}。保存先を選び直してから「開始」を押してください。")
+            continue
+        try:
+            save_folder_record(program_dir() / FOLDER_RECORD, folder)
+        except OSError as e:
+            print(f"※ 保存先を記録できませんでした（{type(e).__name__}）。次回は選び直してください。")
+        old = numbered_files(folder)
+        if not old:
+            return folder
+        if not UI.ask(delete_message(folder, old)):
+            print("前回のファイルを削除しませんでした。保存先を確かめてから、もう一度「開始」を押してください。")
+            continue
+        try:
+            for path in old:  # 確かめたときに数えたファイルだけを消す
+                path.unlink()
+        except OSError as e:
+            print(f"※ 前回のファイルを削除できませんでした（{type(e).__name__}）。"
+                  "開いていないか確認してから、もう一度「開始」を押してください。")
+            continue
+        print(f"{len(old)} 件削除しました。")
+        return folder
 
 
 def excel_windows():
@@ -511,8 +665,10 @@ def watch(folder):
     import pythoncom
 
     watcher = Watcher(folder)
+    if UI is not None:
+        UI.set_state("watch")  # 「中止」を「終了」にする（知らせを受けて見張りを終える）
     print("見張っています。電子カルテで患者を右クリック →「発行プレビュー」してください。")
-    print("終わったら Ctrl+C で終了します。")
+    print("終わったら「終了」を押します。")
     try:
         while True:
             pythoncom.PumpWaitingMessages()
@@ -587,7 +743,7 @@ def wait_dialog():
     if dialog:
         print("手術予定表発行ダイアログが開いているので、そのまま使います。")
         return dialog
-    print("手術予定表発行ダイアログを開いてください（開くと先に進みます。やめるときは Ctrl+C）…")
+    print("手術予定表発行ダイアログを開いてください（開くと先に進みます。やめるときは「中止」）…")
     while not dialog:
         time.sleep(POLL_SECONDS)
         dialog = find_dialog()
@@ -605,14 +761,19 @@ def cursor_pos():
 def measure(grid, dpi):
     import win32gui
 
-    print("患者一覧の 1 行目の位置を測ります。クリックはせず、マウスを置いてからこの画面で Enter を押してください。")
-    print("（このウィンドウが患者一覧に重なっていたら、ずらしてください）")
+    UI.focus()  # Enter がこのウィンドウに届くように（前に出せないときは手でクリックしてもらう）
+    print("患者一覧の 1 行目の位置を測ります。このウィンドウをクリックしてから、クリックせずにマウスを")
+    print("1 行目の患者の名前か日付の上に置いて（チェックボックスは避けてください）、Enter を押してください。")
     while True:
-        input("1 行目の患者の名前か日付の上にマウスを置いて Enter（チェックボックスは避けてください）: ")
+        UI.wait_enter()
+        rect = win32gui.GetWindowRect(grid)
+        if UI.overlaps(rect):
+            print("※ このウィンドウが患者一覧に重なっています。ずらしてから、もう一度 Enter を押してください。")
+            continue
         try:
-            return make_settings(cursor_pos(), win32gui.GetWindowRect(grid), dpi)
+            return make_settings(cursor_pos(), rect, dpi)
         except ValueError as e:
-            print(f"※ {e}。もう一度測ります。")
+            print(f"※ {e}。マウスを置き直して、もう一度 Enter を押してください。")
 
 
 def wants_settings(argv):
@@ -1127,7 +1288,7 @@ def run(folder, use_file=False):
         print("※ 手術予定表発行ダイアログの患者一覧が見つかりませんでした。半自動に切り替えます。")
         return watch(folder)
     settings = ensure_settings(grid, use_file)
-    input("Enter で自動処理を始めます。次の案内が出るまでマウスとキーボードに触らないでください: ")
+    wait_confirm(grid)
     result = auto_run(folder, dialog, grid, settings)
     if result is None:
         print("半自動に切り替えます。")
@@ -1135,65 +1296,437 @@ def run(folder, use_file=False):
     return result
 
 
-def focus_console():
-    """このウィンドウを前に戻す（終わったときの Enter が電子カルテのダイアログに入らないように）。"""
-    try:
+def wait_confirm(grid):
+    """「自動処理を開始」が押されるまで待つ。このウィンドウが患者一覧に重なっていたら、ずらしてもらう。"""
+    import win32gui
+
+    print("「自動処理を開始」を押すと始めます。次の案内が出るまでマウスとキーボードに触らないでください。")
+    while True:
+        UI.wait_confirm()
+        if not UI.overlaps(win32gui.GetWindowRect(grid)):
+            return
+        print("※ このウィンドウが患者一覧に重なっています。ずらしてから、もう一度「自動処理を開始」を押してください。")
+
+
+# ---------------------------------------------------------------- ウィンドウ（tkinter）
+
+OUTPUT = queue.Queue()  # print の文字（QueueWriter が積み、ウィンドウが取り出して表示する）
+UI = None  # 開いたウィンドウ（Gui）。テストなどでウィンドウがないときは None
+
+
+class Gui:
+    """ウィンドウとメインの処理のやりとり（メインの処理の側）。
+
+    ウィンドウは別のスレッドで動かす（COM はメインでしか使えないので、処理はメインのまま）。
+    Tk の部品はウィンドウのスレッドの中だけで作り、使い、閉じる（_Window）。メインとは待ち行列・Event・
+    ロックで守った値だけでやりとりし、ウィンドウのスレッドでは pywin32・pywinauto・comtypes を読み込まない。
+    メインが待つときは 0.1 秒ごとに確かめる（タイムアウトなしの待ちには、中止の知らせが届かないため）。
+    """
+
+    def __init__(self, folder, output):
+        self.output = output
+        self.commands = queue.Queue()  # メイン → ウィンドウ（(名前, 引数...)）
+        self.lock = threading.Lock()
+        self.folder = Path(folder)     # 画面で選んでいる保存先（lock で守る）
+        self.hwnd = None               # ウィンドウの枠のハンドル（重なりを調べる）
+        self.ready = threading.Event()
+        self.error = None              # ウィンドウを開けなかったときの例外の種類名
+        self.pressed = threading.Event()  # 「開始」「自動処理を開始」が押された
+        self.entered = threading.Event()  # 測る待ちで Enter が押された
+        self.active = True             # メインが処理中（中止の知らせを送ってよい。lock で守る）
+        self.interrupted = False       # 中止の知らせを送った（1 回だけ送る。lock で守る）
+        self.thread = threading.Thread(target=self._thread_main, name="window", daemon=True)
+
+    # ---- メインの処理から呼ぶ
+
+    def start(self, timeout=GUI_TIMEOUT):
+        """ウィンドウを開く。開けたら True。"""
+        self.thread.start()
+        end = time.monotonic() + timeout
+        while not self.ready.wait(0.1):
+            if not self.thread.is_alive() or time.monotonic() >= end:
+                return False
+        return True
+
+    def set_state(self, state):
+        self.commands.put(("state", state))
+
+    def _wait(self, event):
+        while not event.wait(0.1):
+            if not self.thread.is_alive():  # ウィンドウがなくなったら中止と同じに扱う
+                raise KeyboardInterrupt
+        event.clear()
+
+    def wait_start(self):
+        """「開始」が押されるまで待ち、選んでいる保存先を返す。"""
+        self.pressed.clear()
+        self.set_state("idle")
+        self._wait(self.pressed)
+        with self.lock:
+            return self.folder
+
+    def wait_enter(self):
+        """測る待ちにして、Enter が押されるまで待つ。"""
+        self.entered.clear()
+        self.set_state("measure")
+        self._wait(self.entered)
+
+    def wait_confirm(self):
+        """「自動処理を開始」が押されるまで待つ。"""
+        self.pressed.clear()
+        self.set_state("confirm")
+        self._wait(self.pressed)
+
+    def ask(self, message):
+        """はい・いいえで聞く（既定は「いいえ」）。「はい」なら True。"""
+        reply = {"done": threading.Event(), "yes": False}
+        self.commands.put(("ask", message, reply))
+        self._wait(reply["done"])
+        return reply["yes"]
+
+    def overlaps(self, rect):
+        """このウィンドウが画面の rect に重なっているか（最小化していれば重ならない）。"""
+        import win32gui
+
+        if not self.hwnd or win32gui.IsIconic(self.hwnd):
+            return False
+        return rects_overlap(win32gui.GetWindowRect(self.hwnd), rect)
+
+    def focus(self):
+        """このウィンドウを前に出す。出せなくても止めない（pywinauto の set_focus はマウスを動かすので使わない）。"""
         import ctypes
 
-        from pywinauto.controls.hwndwrapper import HwndWrapper
+        try:
+            user32 = ctypes.windll.user32
+            if user32.IsIconic(self.hwnd):
+                user32.ShowWindow(self.hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(self.hwnd)
+        except Exception:  # noqa: BLE001
+            pass
 
-        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
-        if hwnd:
-            HwndWrapper(hwnd).set_focus()
-    except Exception:  # noqa: BLE001 - 戻せなければ、表示のとおり手でクリックしてもらう
+    def deactivate(self):
+        """処理が終わった（このあと中止の知らせは送らない）。"""
+        with self.lock:
+            self.active = False
+
+    def finish(self):
+        """終わった状態にして、ウィンドウが閉じられるまで待つ。"""
+        self.deactivate()
+        self.commands.put(("finish",))
+        while self.thread.is_alive():
+            try:
+                self.thread.join(0.1)
+            except KeyboardInterrupt:  # 終わり際に届いた知らせ。閉じられるまで待ち続ける
+                pass
+
+    # ---- ウィンドウのスレッドから呼ぶ
+
+    def interrupt(self):
+        """メインに中止の知らせ（Ctrl+C と同じ）を送る。処理中に 1 回だけ。送ったら True。"""
+        with self.lock:
+            if not self.active or self.interrupted:
+                return False
+            self.interrupted = True
+            _thread.interrupt_main()
+            return True
+
+    def _thread_main(self):
+        try:
+            window = _Window(self)
+        except BaseException as e:  # noqa: BLE001 - メインが知らせる
+            log_error(type(e), e.__traceback__)
+            self.error = type(e).__name__
+            return
+        try:
+            self.ready.set()
+            window.root.mainloop()
+        finally:
+            window.close()
+            del window
+            gc.collect()  # Tk の部品をこのスレッドで片付ける（ほかのスレッドで消すと落ちる）
+
+
+class _Window:
+    """ウィンドウの部品（ウィンドウのスレッドだけで使う）。
+
+    状態: busy（処理中。「中止」だけ押せる）、idle（保存先を選んで「開始」）、measure（Enter で測る）、
+    confirm（少し待ってから「自動処理を開始」を押せる）、watch（半自動。「終了」）、done（終わった）。
+    Esc には何も割り当てない（電子カルテのメニューを閉じる Esc が前面のこのウィンドウに入ることがある）。
+    """
+
+    def __init__(self, gui):
+        import tkinter
+        from tkinter import filedialog, messagebox
+
+        self.tk, self.filedialog, self.messagebox = tkinter, filedialog, messagebox
+        self.gui = gui
+        self.state = "busy"
+        self.finished = False
+        self.close_requested = False
+        self.root = tkinter.Tk()
+        try:
+            self._build()
+        except BaseException:
+            self.close()
+            raise
+
+    def _build(self):
+        tk, root = self.tk, self.root
+        root.title(f"case-export v{VERSION}")
+        root.report_callback_exception = self._callback_error
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        top = tk.Frame(root, padx=8, pady=6)
+        top.pack(fill="x")
+        tk.Label(top, text="保存先:").pack(side="left")
+        self.browse = tk.Button(top, text="参照…", command=self._on_browse, takefocus=0)
+        self.browse.pack(side="right")
+        self.folder_var = tk.StringVar(root, value=str(self.gui.folder))
+        tk.Label(top, textvariable=self.folder_var, anchor="w", justify="left",
+                 wraplength=360).pack(side="left", fill="x", expand=True, padx=4)
+
+        buttons = tk.Frame(root, padx=8)
+        buttons.pack(fill="x")
+        # takefocus=0：Enter や Space でボタンが押されないように（測るときの Enter で素通りしない）
+        self.start = tk.Button(buttons, text="開始", width=16, command=self._on_start, takefocus=0)
+        self.start.pack(side="left")
+        self.stop = tk.Button(buttons, text="中止", width=10, command=self._on_stop, takefocus=0)
+        self.stop.pack(side="left", padx=8)
+
+        body = tk.Frame(root, padx=8, pady=6)
+        body.pack(fill="both", expand=True)
+        scroll = tk.Scrollbar(body)
+        scroll.pack(side="right", fill="y")
+        self.log = tk.Text(body, width=60, height=14, wrap="char", font="TkDefaultFont",
+                           state="disabled", yscrollcommand=scroll.set)
+        self.log.pack(side="left", fill="both", expand=True)
+        scroll.config(command=self.log.yview)
+
+        root.bind("<Return>", self._on_enter)
+        self._apply_state("busy")
+        self._place()
+        self.gui.hwnd = int(root.wm_frame(), 16)
+        root.after(100, self._tick)
+
+    def _place(self):
+        """画面の右下の隅に置く（患者一覧に重ならないように小さめ。常に最前面にはしない）。"""
+        root = self.root
+        root.update_idletasks()
+        margin = int(root.winfo_fpixels("1i") * 0.3)
+        x = root.winfo_screenwidth() - root.winfo_reqwidth() - margin
+        y = root.winfo_screenheight() - root.winfo_reqheight() - margin * 3  # タスクバーの分も空ける
+        root.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        root.update()
+
+    def close(self):
+        root, self.root = self.root, None
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+        self.folder_var = self.browse = self.start = self.stop = self.log = None
+
+    # ---- 表示
+
+    def _apply_state(self, state):
+        self.state = state
+        idle = state == "idle"
+        self.start.config(text="自動処理を開始" if state == "confirm" else "開始",
+                          state="normal" if idle else "disabled")
+        self.browse.config(state="normal" if idle else "disabled")
+        self.stop.config(text="終了" if state == "watch" else "中止",
+                         state="disabled" if state in ("idle", "done") else "normal")
+        if state == "confirm":
+            self.root.after(CONFIRM_DELAY_MS, self._enable_confirm)
+
+    def _enable_confirm(self):
+        if self.root is not None and self.state == "confirm":
+            self.start.config(state="normal")
+
+    def _write(self, text):
+        self.log.config(state="normal")
+        self.log.insert("end", text)
+        self.log.see("end")
+        self.log.config(state="disabled")
+
+    def _tick(self):
+        """print の文字とメインからの指示を取り出して反映する（0.1 秒ごと）。"""
+        try:
+            texts = []
+            while True:
+                try:
+                    texts.append(self.gui.output.get_nowait())
+                except queue.Empty:
+                    break
+            if texts:
+                self._write("".join(texts))
+            while self.root is not None:
+                try:
+                    name, *args = self.gui.commands.get_nowait()
+                except queue.Empty:
+                    break
+                if name == "state":
+                    self._apply_state(*args)
+                elif name == "ask":
+                    self._ask(*args)
+                elif name == "finish":
+                    self._finish()
+        finally:
+            if self.root is not None:
+                self.root.after(100, self._tick)
+
+    def _ask(self, message, reply):
+        try:
+            reply["yes"] = bool(self.messagebox.askyesno(
+                f"case-export v{VERSION}", message, icon="warning", default="no", parent=self.root))
+        finally:
+            reply["done"].set()
+
+    def _finish(self):
+        self.finished = True
+        self._apply_state("done")
+        if self.close_requested:
+            self.close()
+
+    def _callback_error(self, exc_type, value, tb):
+        log_error(exc_type, tb)
+        self._write(f"※ 画面で思わぬエラーが起きました（{exc_type.__name__}）。{ERROR_LOG} に記録しました。\n")
+
+    # ---- 操作
+
+    def _on_browse(self):
+        if self.state != "idle":
+            return
+        with self.gui.lock:
+            current = self.gui.folder
+        chosen = self.filedialog.askdirectory(parent=self.root, initialdir=str(current), mustexist=True,
+                                              title="保存先のフォルダを選ぶ")
+        if chosen and self.root is not None:
+            folder = Path(chosen)
+            with self.gui.lock:
+                self.gui.folder = folder
+            self.folder_var.set(str(folder))
+
+    def _on_start(self):
+        if self.state not in ("idle", "confirm"):
+            return
+        self._apply_state("busy")
+        self.gui.pressed.set()
+
+    def _on_enter(self, _event):
+        if self.state == "measure":
+            self._apply_state("busy")
+            self.gui.entered.set()
+
+    def _on_stop(self):
+        if self.gui.interrupt():
+            self.stop.config(state="disabled")
+            self._write("終了しています…\n" if self.state == "watch" else "中止しています…\n")
+
+    def _on_close(self):
+        if self.finished or not threading.main_thread().is_alive():
+            self.close()
+            return
+        self.close_requested = True  # 処理を止めてから閉じる（見えないまま動き続けないように）
+        if self.gui.interrupt():
+            self.stop.config(state="disabled")
+
+
+def message_box(text):
+    """ウィンドウを使えないときの知らせ（黒い画面がないので）。"""
+    import ctypes
+
+    try:
+        ctypes.windll.user32.MessageBoxW(None, text, f"case-export v{VERSION}", 0x10)  # MB_ICONERROR
+    except Exception:  # noqa: BLE001
         pass
 
 
+def thread_error(args):
+    """別スレッドの思わぬエラー（threading.excepthook）。"""
+    log_error(args.exc_type, args.exc_traceback)
+    print(f"※ 思わぬエラーが起きました（{args.exc_type.__name__}）。{ERROR_LOG} に記録しました。")
+
+
+def install_output():
+    """print とエラーの出し先をウィンドウにする（黒い画面がないと sys.stdout・sys.stderr は None）。"""
+    sys.stdout = QueueWriter(OUTPUT, sys.stdout)
+    sys.stderr = QueueWriter(OUTPUT, sys.stderr)
+    threading.excepthook = thread_error
+
+
 def main():
+    global UI
+
     if sys.platform != "win32":
         print("このツールは Windows 専用です。")
         return 1
-    # nuitka の exe では comtypes の型ライブラリ日時の比較を避ける（CLAUDE.md 参照）
+    # 順番を変えないこと：
+    # 1. nuitka の exe では comtypes の型ライブラリ日時の比較を避ける（CLAUDE.md 参照）
     if "__compiled__" in globals():
         sys.frozen = True
+    # 2. print とエラーの出し先（pywinauto などが読み込み中に出す文字も受ける）
+    install_output()
+    # 3. 中止の知らせ（interrupt_main）を KeyboardInterrupt として受ける。既定のままでないと何も起きない
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    # 4. 拡大率の扱いは、ウィンドウを作る前に決める（あとからでは効かない）
     set_dpi_aware()
-    # COM はこのスレッドで最初に初期化する（pythoncom は最初に読み込んだスレッドでだけ初期化する）。
-    # 方式は第 2 段階で Excel につながっていた STA に合わせる。
+    # 5. COM はこのスレッドで最初に初期化する（pythoncom は最初に読み込んだスレッドでだけ初期化する）。
+    #    方式は第 2 段階で Excel につながっていた STA に合わせる。
     sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # pywinauto が coinit_flags について出す警告
         import pythoncom  # noqa: F401
         import pywinauto  # noqa: F401
-
-    folder = desktop_dir() / OUTPUT_FOLDER_NAME
-    print(f"保存先: {folder}")
-    try:
-        prepare_folder(folder)
-    except KeyboardInterrupt:
-        print("\n中止しました。")
-        return 1
-    except OSError as e:
-        print(f"前回のファイルを削除できませんでした（{type(e).__name__}）。開いていないか確認してください。")
+    # 6. ウィンドウを別のスレッドで開く
+    default = desktop_dir() / OUTPUT_FOLDER_NAME
+    folder, notice = initial_folder(program_dir() / FOLDER_RECORD, default)
+    UI = Gui(folder, OUTPUT)
+    if not UI.start():
+        message_box(f"画面を開けませんでした（{UI.error or '時間切れ'}）。{ERROR_LOG} を確かめてください。")
         return 1
 
+    if notice:
+        print(f"※ {notice}。")
+    print("保存先を確かめて（変えるときは「参照…」）、「開始」を押してください。")
+    aborted = False
     try:
+        folder = choose_folder(default)
         count, excluded = run(folder, wants_settings(sys.argv))
     except KeyboardInterrupt:
+        aborted = True
+    UI.deactivate()
+    UI.focus()
+    if aborted:
         print("\n中止しました。")
         return 1
-    finally:
-        focus_console()
     print(f"\n終了しました。保存 {count} 件、局所麻酔で除外 {excluded} 件"
           "（合計が一覧の人数と合っているか確かめてください）")
+    print("確かめたら、このウィンドウを閉じてください。")
     return 0
 
 
-if __name__ == "__main__":
-    # exe をダブルクリックで起動したとき、結果を読む前にウィンドウが閉じないようにする
+def run_app():
+    """main を動かし、思わぬエラーも受け止めて残す（黒い画面がないので、ここで受けないと何も見えない）。"""
     try:
-        exit_code = main()
-    except Exception:  # noqa: BLE001
-        traceback.print_exc()
-        exit_code = 1
-    input("この画面をクリックしてから Enter キーで閉じます。")
-    sys.exit(exit_code)
+        return main()
+    except KeyboardInterrupt:  # 終わり際に届いた中止の知らせ
+        print("\n中止しました。")
+        return 1
+    except SystemExit:
+        raise
+    except BaseException as e:  # noqa: BLE001
+        log_error(type(e), e.__traceback__)
+        text = f"思わぬエラーで止まりました（{type(e).__name__}）。{ERROR_LOG} に記録しました。"
+        print(f"※ {text}")
+        if UI is None or not UI.thread.is_alive():
+            message_box(text)
+        return 1
+    finally:
+        if UI is not None:
+            UI.finish()  # 結果を読めるように、ウィンドウが閉じられるまで待つ
+
+
+if __name__ == "__main__":
+    sys.exit(run_app())

@@ -449,6 +449,117 @@ class PollTest(unittest.TestCase):
             self.assertNotIn("ダミー", out.getvalue())
 
 
+class FolderRecordTest(unittest.TestCase):
+    """保存先の記録（save_folder.txt）と、起動したときの保存先。"""
+
+    def test_save_and_load(self):
+        with tempfile.TemporaryDirectory() as d:
+            record = Path(d) / main.FOLDER_RECORD
+            folder = Path(d) / "ダミー保存先"
+            main.save_folder_record(record, folder)
+            self.assertEqual(main.load_folder_record(record), folder)
+
+    def test_load_bom_and_spaces(self):  # メモ帳で直されたとき
+        with tempfile.TemporaryDirectory() as d:
+            record = Path(d) / main.FOLDER_RECORD
+            record.write_bytes(b"\xef\xbb\xbf  " + str(Path(d)).encode("utf-8") + b" \r\n")
+            self.assertEqual(main.load_folder_record(record), Path(d))
+
+    def test_load_missing_empty_relative(self):
+        with tempfile.TemporaryDirectory() as d:
+            record = Path(d) / main.FOLDER_RECORD
+            self.assertIsNone(main.load_folder_record(record))  # ない
+            record.write_text("  \n", encoding="utf-8")
+            self.assertIsNone(main.load_folder_record(record))  # 空
+            record.write_text("症例ファイル\n", encoding="utf-8")
+            self.assertIsNone(main.load_folder_record(record))  # 絶対パスでない
+            record.write_bytes(b"\xff\xfe\x00")
+            self.assertIsNone(main.load_folder_record(record))  # 壊れている
+
+    def test_initial_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            record = Path(d) / main.FOLDER_RECORD
+            default = Path(d) / "症例ファイル"
+            self.assertEqual(main.initial_folder(record, default), (default, None))  # 初めて
+            chosen = Path(d) / "ダミー保存先"
+            chosen.mkdir()
+            main.save_folder_record(record, chosen)
+            self.assertEqual(main.initial_folder(record, default), (chosen, None))
+            chosen.rmdir()  # 記録したフォルダがなくなった → 既定に戻して知らせる
+            folder, notice = main.initial_folder(record, default)
+            self.assertEqual(folder, default)
+            self.assertIn("見つからない", notice)
+
+
+class CheckFolderTest(unittest.TestCase):
+    def test_existing_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(main.check_folder(d, Path(d) / "症例ファイル"))
+            self.assertEqual(list(Path(d).iterdir()), [])  # 試しのファイルは残さない
+
+    def test_creates_only_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            default = Path(d) / "症例ファイル"
+            self.assertIsNone(main.check_folder(default, default))
+            self.assertTrue(default.is_dir())
+            other = Path(d) / "ダミー保存先"
+            self.assertIn("見つかりません", main.check_folder(other, default))
+            self.assertFalse(other.exists())
+
+    def test_default_without_parent(self):  # 親は作らない
+        with tempfile.TemporaryDirectory() as d:
+            default = Path(d) / "ない" / "症例ファイル"
+            self.assertIn("書き込めません", main.check_folder(default, default))
+
+    def test_delete_message(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ["001.xls", "002.xls", "005.xls", "ダミー.xls"]:
+                (Path(d) / name).write_bytes(b"")
+            old = main.numbered_files(d)
+            text = main.delete_message(Path(d), old)
+            self.assertIn(str(Path(d)), text)
+            self.assertIn("3 件", text)
+            self.assertIn("001.xls ～ 005.xls", text)
+
+
+class WindowHelperTest(unittest.TestCase):
+    def test_rects_overlap(self):
+        grid = (100, 100, 300, 400)
+        self.assertTrue(main.rects_overlap((250, 350, 500, 600), grid))
+        self.assertTrue(main.rects_overlap((150, 150, 200, 200), grid))  # 中ほどに乗っている
+        self.assertFalse(main.rects_overlap((300, 100, 500, 400), grid))  # 辺が接するだけ
+        self.assertFalse(main.rects_overlap((0, 0, 100, 100), grid))
+        self.assertFalse(main.rects_overlap((-32000, -32000, -31800, -31900), grid))  # 最小化
+
+    def test_error_report_has_no_message(self):
+        try:
+            raise ValueError("ダミー患者 B14 の値")
+        except ValueError as e:
+            text = main.error_report(type(e), e.__traceback__)
+        self.assertIn("ValueError", text)
+        self.assertIn("test_error_report_has_no_message", text)
+        self.assertNotIn("ダミー患者", text)
+
+    def test_queue_writer_never_raises(self):
+        class Broken:
+            def write(self, text):
+                raise OSError("壊れた画面")
+
+            def flush(self):
+                raise OSError("壊れた画面")
+
+        out = main.queue.Queue()
+        w = main.QueueWriter(out, Broken())
+        print("保存しました", file=w)
+        w.flush()
+        self.assertEqual(out.get_nowait() + out.get_nowait(), "保存しました\n")
+        print("黒い画面なし", file=main.QueueWriter(out, None))
+
+    def test_tkinter_not_imported(self):  # コンテナや見張りのテストで tkinter がなくても動くように
+        import sys
+        self.assertNotIn("tkinter", sys.modules)
+
+
 class MainTest(unittest.TestCase):
     def test_refuses_non_windows(self):
         if main.sys.platform == "win32":

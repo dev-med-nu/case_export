@@ -34,10 +34,20 @@ rem pywinauto generates comtypes.gen.UIAutomationClient at first use; generate i
 echo [3/4] Generating UI Automation wrappers ...
 "%PY%" -c "import comtypes.client; comtypes.client.GetModule('UIAutomationCore.dll'); import pywinauto.uia_defines" || goto :error
 
+rem main is a window app (tkinter): no console window. Other scripts (inspect_ui) keep the console.
+set "GUI_OPTS=--windows-console-mode=force"
+if /i "%SCRIPT%"=="main" set "GUI_OPTS=--windows-console-mode=disable --enable-plugin=tk-inter"
+if /i "%SCRIPT%"=="main" (
+  "%PY%" -c "import tkinter; tkinter.Tcl()" || (
+    echo ERROR: tkinter is not available in %VENV%. Delete %VENV% and run this again.
+    goto :error
+  )
+)
+
 echo [4/4] Building with Nuitka (the first run may take 10+ minutes) ...
 rem Nuitka may fail with "getWindowsShortPathName" if the work folder does not exist yet.
 if not exist "dist\%SCRIPT%.build" mkdir "dist\%SCRIPT%.build"
-"%PY%" -m nuitka --standalone --windows-console-mode=force --assume-yes-for-downloads --remove-output --output-dir=dist --include-package=comtypes --include-package=pywinauto "%SCRIPT%.py" || goto :error
+"%PY%" -m nuitka --standalone %GUI_OPTS% --assume-yes-for-downloads --remove-output --output-dir=dist --include-package=comtypes --include-package=pywinauto "%SCRIPT%.py" || goto :error
 rem main_settings.bat starts main.exe with --settings (use settings.json); put it next to main.exe.
 if /i "%SCRIPT%"=="main" copy /y "main_settings.bat" "dist\main.dist\" >nul || goto :error
 
