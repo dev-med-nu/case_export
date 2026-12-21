@@ -15,10 +15,6 @@
      右クリックは、2 行目で試して使えれば、カーソルを一瞬だけその行へ移して固定し、患者一覧へ右クリックの
      知らせを送って戻す（カーソルを一瞬借りる方法。処理中にマウスやほかの画面を使える）。
      使えなければマウスで右クリックし、マウスを動かすと止まる。一覧を読み取れなければ半自動に切り替える。
-  5. 「問診 Web の URL」を入れておくと（問診 Web の一括登録のフォルダと保存先を同じにしておく）、自動処理を
-     最後まで終えて 1 件以上保存できたときに、既定のブラウザで「URL?bulk=1」を開き、問診 Web の一括登録を
-     確認なしで始めさせる。URL は main.exe と同じフォルダの anamnesis_url.txt に記録する。空なら開かない。
-     「保存し終えたら問診 Web で一括登録する」のチェックを外していても開かない（bulk_import.txt に記録する）。
 ダイアログに患者一覧が見つからないときは、第 2 段階の半自動（Excel を見張って保存するだけ）に切り替える。
 
 画面には保存したファイル名と件数だけを出し、患者名は出さない。
@@ -32,7 +28,6 @@ import gc
 import hashlib
 import json
 import math
-import os
 import queue
 import re
 import signal
@@ -41,11 +36,10 @@ import tempfile
 import threading
 import time
 import traceback
-import urllib.parse
 import warnings
 from pathlib import Path
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 TEMPLATE_PATH = r"C:\SSI\Excel\手術\手術依頼箋.xls"
 DATA_SHEET = "データ"  # 電子カルテが値を書き込むシート
@@ -70,9 +64,6 @@ SETTINGS_KEYS = ("dpi", "x", "y")
 SETTINGS_OPTION = "--settings"  # これを付けて起動したときだけ settings.json を使う（main_settings.bat）
 SETTINGS_BAT = "main_settings.bat"
 FOLDER_RECORD = "save_folder.txt"  # 選んだ保存先（main.exe と同じフォルダ。--settings がなくても使う）
-URL_RECORD = "anamnesis_url.txt"   # 問診 Web の URL（main.exe と同じフォルダ。--settings がなくても使う）
-BULK_RECORD = "bulk_import.txt"   # 一括登録のチェック（on / off。main.exe と同じフォルダ。--settings がなくても使う）
-BULK_PARAM = "bulk=1"  # 問診 Web をこれ付きで開くと、一括登録を確認なしで始める（medical_intake_web の form_io.js）
 ERROR_LOG = "error_log.txt"  # 思わぬエラーの種類と場所（main.exe と同じフォルダ。メッセージは書かない）
 GUI_TIMEOUT = 30       # ウィンドウが開くまで待つ秒数
 CONFIRM_DELAY_MS = 500  # 「自動処理を開始」を押せるようになるまでの間（Enter の続けての押しで素通りしないように）
@@ -369,62 +360,6 @@ def delete_message(folder, old):
             f"（{old[0].name} ～ {old[-1].name}）。\n\n削除して始めますか？")
 
 
-def clean_url(text):
-    """問診 Web の URL を確かめる。前後の空白を除いた URL（空なら ""）、使えなければ None。
-
-    使えるのは http:// か https:// で始まり、サーバの名前があり、空白を含まないもの。
-    """
-    text = (text or "").strip()
-    if not text:
-        return ""
-    if any(c.isspace() for c in text):
-        return None
-    try:
-        parts = urllib.parse.urlsplit(text)
-        host = parts.hostname
-    except ValueError:
-        return None
-    if parts.scheme.lower() not in ("http", "https") or not host:
-        return None
-    return text
-
-
-def load_url_record(path):
-    """記録した問診 Web の URL を読む。ない・空・壊れている・使えない URL なら ""。"""
-    try:
-        text = Path(path).read_text(encoding="utf-8-sig")
-    except (OSError, ValueError):
-        return ""
-    return clean_url(text) or ""
-
-
-def save_url_record(path, url):
-    """問診 Web の URL を記録する（空なら空のファイル。書けなければ OSError）。"""
-    Path(path).write_text(f"{url}\n" if url else "", encoding="utf-8")
-
-
-def load_bulk_record(path):
-    """記録した一括登録のチェックを読む。off のときだけ False（ない・壊れている・ほかの中身なら True）。"""
-    try:
-        text = Path(path).read_text(encoding="utf-8-sig")
-    except (OSError, ValueError):
-        return True
-    return text.strip().lower() != "off"
-
-
-def save_bulk_record(path, enabled):
-    """一括登録のチェックを記録する（書けなければ OSError）。"""
-    Path(path).write_text("on\n" if enabled else "off\n", encoding="utf-8")
-
-
-def bulk_url(url):
-    """問診 Web を一括登録つきで開く URL（clean_url を通した URL に bulk=1 を足す。すでにあれば足し直す）。"""
-    parts = urllib.parse.urlsplit(url)
-    kept = [q for q in parts.query.split("&") if q and q.split("=", 1)[0] != "bulk"]
-    query = "&".join(kept + [BULK_PARAM])
-    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, parts.fragment))
-
-
 def rects_overlap(a, b):
     """画面の矩形 (左, 上, 右, 下) どうしが重なるか（辺が接するだけなら重ならない）。"""
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
@@ -516,25 +451,13 @@ def desktop_dir():
 
 
 def choose_folder(default):
-    """「開始」が押されるまで待ち、使える保存先・問診 Web の URL（なければ ""）・一括登録のチェックを返す。
-    前回の NNN.xls は確かめてから削除する。
+    """「開始」が押されるまで待ち、使える保存先を返す。前回の NNN.xls は確かめてから削除する。
 
-    使えないとき・URL が使えないとき・削除しないとき・削除できなかったときは、選び直せる状態に戻る。
+    使えないとき・削除しないとき・削除できなかったときは、保存先を選び直せる状態に戻る。
     """
     while True:
         folder = UI.wait_start()
-        with UI.lock:
-            url = clean_url(UI.url)
-            bulk = UI.bulk
         print(f"保存先: {folder}")
-        if url is None:
-            print("※ 問診 Web の URL は http:// か https:// で始めてください（使わないときは空にします）。"
-                  "直してから「開始」を押してください。")
-            continue
-        if url:
-            print(f"問診 Web: {url}（{'保存し終えたら一括登録する' if bulk else '一括登録しない'}）")
-        else:
-            print("問診 Web: なし（一括登録は始めません）")
         problem = check_folder(folder, default)
         if problem:
             print(f"※ {problem}。保存先を選び直してから「開始」を押してください。")
@@ -543,17 +466,9 @@ def choose_folder(default):
             save_folder_record(program_dir() / FOLDER_RECORD, folder)
         except OSError as e:
             print(f"※ 保存先を記録できませんでした（{type(e).__name__}）。次回は選び直してください。")
-        try:
-            save_url_record(program_dir() / URL_RECORD, url)
-        except OSError as e:
-            print(f"※ 問診 Web の URL を記録できませんでした（{type(e).__name__}）。次回は入れ直してください。")
-        try:
-            save_bulk_record(program_dir() / BULK_RECORD, bulk)
-        except OSError as e:
-            print(f"※ 一括登録のチェックを記録できませんでした（{type(e).__name__}）。次回は選び直してください。")
         old = numbered_files(folder)
         if not old:
-            return folder, url, bulk
+            return folder
         if not UI.ask(delete_message(folder, old)):
             print("前回のファイルを削除しませんでした。保存先を確かめてから、もう一度「開始」を押してください。")
             continue
@@ -565,7 +480,7 @@ def choose_folder(default):
                   "開いていないか確認してから、もう一度「開始」を押してください。")
             continue
         print(f"{len(old)} 件削除しました。")
-        return folder, url, bulk
+        return folder
 
 
 def excel_windows():
@@ -1223,9 +1138,8 @@ def read_rows(dialog, grid, settings):
 
 
 def auto_run(folder, dialog, grid, settings):
-    """患者一覧を 1 行目から順に右クリック →「発行プレビュー」して保存する。
+    """患者一覧を 1 行目から順に右クリック →「発行プレビュー」して保存する。(保存, 除外) の件数を返す。
 
-    (保存, 除外, 最後まで処理した) を返す。途中で止まったら 3 つめは False（問診 Web の一括登録を始めない）。
     一覧を読み取れなければ None を返す（半自動に切り替える）。
     """
     import win32gui
@@ -1255,7 +1169,6 @@ def auto_run(folder, dialog, grid, settings):
         print(f"※ カーソルを一瞬借りる方法は使えませんでした（{detail}）。")
         print("マウスで右クリックします。終わるまでマウスとキーボードに触らないでください。")
     last_pos = None
-    completed = False
     timing = None  # 直前の患者の計測（次の行を右クリックしたときに「次の行へ」を足して表示する）
     for index in range(total):
         row = index + 1
@@ -1325,11 +1238,10 @@ def auto_run(folder, dialog, grid, settings):
         timing = (patient_timing(p, clicked, chosen, closing, gone, closed), patient_counts(p), gone)
     else:
         print(f"一覧の最後まで（{total} 人分）処理しました。")
-        completed = True
     if timing is not None:
         print(timing_line(timing[0]))
         print(timing_line(timing[1], unit="回"))
-    return watcher.count, watcher.excluded, completed
+    return watcher.count, watcher.excluded
 
 
 def patient_timing(p, clicked, chosen, closing, gone, closed):
@@ -1366,9 +1278,7 @@ def patient_counts(p):
 
 
 def run(folder, use_file=False):
-    """自動で全患者を処理する。患者一覧が見つからなければ半自動に切り替える。
-
-    (保存, 除外, 最後まで処理した) を返す。半自動に切り替えたら 3 つめは False（「終了」で止めるため）。
+    """自動で全患者を処理する。患者一覧が見つからなければ半自動に切り替える。(保存, 除外) の件数を返す。
 
     use_file なら 1 行目の位置に settings.json を使う（なければ測って記録する）。
     """
@@ -1376,13 +1286,13 @@ def run(folder, use_file=False):
     grid = find_grid(dialog)
     if grid is None:
         print("※ 手術予定表発行ダイアログの患者一覧が見つかりませんでした。半自動に切り替えます。")
-        return (*watch(folder), False)
+        return watch(folder)
     settings = ensure_settings(grid, use_file)
     wait_confirm(grid)
     result = auto_run(folder, dialog, grid, settings)
     if result is None:
         print("半自動に切り替えます。")
-        return (*watch(folder), False)
+        return watch(folder)
     return result
 
 
@@ -1413,13 +1323,11 @@ class Gui:
     メインが待つときは 0.1 秒ごとに確かめる（タイムアウトなしの待ちには、中止の知らせが届かないため）。
     """
 
-    def __init__(self, folder, output, url="", bulk=True):
+    def __init__(self, folder, output):
         self.output = output
         self.commands = queue.Queue()  # メイン → ウィンドウ（(名前, 引数...)）
         self.lock = threading.Lock()
         self.folder = Path(folder)     # 画面で選んでいる保存先（lock で守る）
-        self.url = url                 # 「開始」を押したときの問診 Web の URL の欄（確かめる前の文字。lock で守る）
-        self.bulk = bool(bulk)         # 「開始」を押したときの一括登録のチェック（lock で守る）
         self.hwnd = None               # ウィンドウの枠のハンドル（重なりを調べる）
         self.ready = threading.Event()
         self.error = None              # ウィンドウを開けなかったときの例外の種類名
@@ -1541,8 +1449,7 @@ class Gui:
 class _Window:
     """ウィンドウの部品（ウィンドウのスレッドだけで使う）。
 
-    状態: busy（処理中。「中止」だけ押せる）、idle（保存先・問診 Web の URL・一括登録のチェックを決めて「開始」）、
-    measure（Enter で測る）、
+    状態: busy（処理中。「中止」だけ押せる）、idle（保存先を選んで「開始」）、measure（Enter で測る）、
     confirm（少し待ってから「自動処理を開始」を押せる）、watch（半自動。「終了」）、done（終わった）。
     Esc には何も割り当てない（電子カルテのメニューを閉じる Esc が前面のこのウィンドウに入ることがある）。
     """
@@ -1577,20 +1484,6 @@ class _Window:
         self.folder_var = tk.StringVar(root, value=str(self.gui.folder))
         tk.Label(top, textvariable=self.folder_var, anchor="w", justify="left",
                  wraplength=360).pack(side="left", fill="x", expand=True, padx=4)
-
-        web = tk.Frame(root, padx=8)
-        web.pack(fill="x", pady=(0, 6))
-        tk.Label(web, text="問診 Web の URL:").pack(side="left")
-        self.url_var = tk.StringVar(root, value=self.gui.url)
-        self.url_entry = tk.Entry(web, textvariable=self.url_var, width=40)
-        self.url_entry.pack(side="left", fill="x", expand=True, padx=4)
-        check = tk.Frame(root, padx=8)
-        check.pack(fill="x", pady=(0, 6))
-        self.bulk_var = tk.BooleanVar(root, value=self.gui.bulk)
-        # takefocus=0：Space で切り替わらないように（ほかのボタンと同じ）
-        self.bulk_check = tk.Checkbutton(check, text="保存し終えたら問診 Web で一括登録する",
-                                         variable=self.bulk_var, takefocus=0)
-        self.bulk_check.pack(side="left")
 
         buttons = tk.Frame(root, padx=8)
         buttons.pack(fill="x")
@@ -1633,7 +1526,6 @@ class _Window:
             except Exception:  # noqa: BLE001
                 pass
         self.folder_var = self.browse = self.start = self.stop = self.log = None
-        self.url_var = self.url_entry = self.bulk_var = self.bulk_check = None
 
     # ---- 表示
 
@@ -1643,8 +1535,6 @@ class _Window:
         self.start.config(text="自動処理を開始" if state == "confirm" else "開始",
                           state="normal" if idle else "disabled")
         self.browse.config(state="normal" if idle else "disabled")
-        self.url_entry.config(state="normal" if idle else "disabled")
-        self.bulk_check.config(state="normal" if idle else "disabled")
         self.stop.config(text="終了" if state == "watch" else "中止",
                          state="disabled" if state in ("idle", "done") else "normal")
         if state == "confirm":
@@ -1721,10 +1611,6 @@ class _Window:
     def _on_start(self):
         if self.state not in ("idle", "confirm"):
             return
-        if self.state == "idle":
-            with self.gui.lock:
-                self.gui.url = self.url_var.get()
-                self.gui.bulk = bool(self.bulk_var.get())
         self._apply_state("busy")
         self.gui.pressed.set()
 
@@ -1796,20 +1682,18 @@ def main():
     # 6. ウィンドウを別のスレッドで開く
     default = desktop_dir() / OUTPUT_FOLDER_NAME
     folder, notice = initial_folder(program_dir() / FOLDER_RECORD, default)
-    UI = Gui(folder, OUTPUT, load_url_record(program_dir() / URL_RECORD),
-             load_bulk_record(program_dir() / BULK_RECORD))
+    UI = Gui(folder, OUTPUT)
     if not UI.start():
         message_box(f"画面を開けませんでした（{UI.error or '時間切れ'}）。{ERROR_LOG} を確かめてください。")
         return 1
 
     if notice:
         print(f"※ {notice}。")
-    print("保存先・問診 Web の URL・一括登録のチェックを確かめて（保存先を変えるときは「参照…」）、"
-          "「開始」を押してください。")
+    print("保存先を確かめて（変えるときは「参照…」）、「開始」を押してください。")
     aborted = False
     try:
-        folder, url, bulk = choose_folder(default)
-        count, excluded, completed = run(folder, wants_settings(sys.argv))
+        folder = choose_folder(default)
+        count, excluded = run(folder, wants_settings(sys.argv))
     except KeyboardInterrupt:
         aborted = True
     UI.deactivate()
@@ -1819,34 +1703,8 @@ def main():
         return 1
     print(f"\n終了しました。保存 {count} 件、局所麻酔で除外 {excluded} 件"
           "（合計が一覧の人数と合っているか確かめてください）")
-    if url:
-        start_bulk(url, count, completed, bulk)
     print("確かめたら、このウィンドウを閉じてください。")
     return 0
-
-
-def start_bulk(url, count, completed, enabled=True):
-    """一括登録のチェックがあり、自動処理を最後まで終えて 1 件以上保存できたら、問診 Web を一括登録つきでブラウザに開く。
-
-    チェックなしを先に見る（途中で止まった回に「最後まで終えていない」と出して、チェックで止めたことと食い違わないように）。
-    """
-    if not enabled:
-        print("一括登録しない設定なので、問診 Web は開きませんでした。")
-        return
-    if not completed:
-        print("※ 自動処理を最後まで終えていないので、問診 Web の一括登録は始めませんでした"
-              "（登録するときは、問診 Web の患者リストで「一括登録」を押してください）。")
-        return
-    if not count:
-        print("保存したファイルがないので、問診 Web は開きませんでした。")
-        return
-    try:
-        os.startfile(bulk_url(url))  # 既定のブラウザで開く
-    except OSError as e:
-        print(f"※ ブラウザで問診 Web を開けませんでした（{type(e).__name__}）。"
-              "問診 Web の患者リストで「一括登録」を押してください。")
-        return
-    print("問診 Web をブラウザで開きました。一括登録が自動で始まります（終わったら結果を確かめてください）。")
 
 
 def run_app():

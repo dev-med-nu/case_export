@@ -1,3 +1,13 @@
+## case-export v0.4.2
+
+### 変更点
+
+- 問診 Web（medical_intake_web）への自動の一括登録を取りやめ、v0.3.0 の動きに戻した（ウィンドウの「問診 Web の URL」の欄と「保存し終えたら問診 Web で一括登録する」のチェック、保存し終えたあとにブラウザで問診 Web を開く処理をなくした）。保存した Excel は AIMS-ν で取り込む
+
+### 注意事項
+
+- v0.4.0・v0.4.1 を使っていた場合、`main.exe`と同じフォルダの`anamnesis_url.txt`・`bulk_import.txt`はもう読まないので、消してかまいません
+
 ## case-export v0.4.1
 
 ### 変更点
