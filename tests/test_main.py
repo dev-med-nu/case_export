@@ -525,12 +525,34 @@ class AnamnesisUrlTest(unittest.TestCase):
         self.assertEqual(main.bulk_url("http://dummy-server/?a=b"), "http://dummy-server/?a=b&bulk=1")
         self.assertEqual(main.bulk_url("http://dummy-server/?bulk=0&a=b"), "http://dummy-server/?a=b&bulk=1")
 
-    def run_start_bulk(self, count, completed, error=None):
+    def run_start_bulk(self, count, completed, error=None, enabled=True):
         out = io.StringIO()
         with mock.patch.object(main.os, "startfile", create=True, side_effect=error) as opened, \
                 contextlib.redirect_stdout(out):
-            main.start_bulk("http://dummy-server:8000/", count, completed)
+            main.start_bulk("http://dummy-server:8000/", count, completed, enabled)
         return opened, out.getvalue()
+
+    def test_start_bulk_unchecked(self):  # チェックなしなら開かない。途中で止まっても「最後まで…」は出さない
+        for completed in (True, False):
+            opened, text = self.run_start_bulk(3, completed, enabled=False)
+            opened.assert_not_called()
+            self.assertIn("一括登録しない設定", text)
+            self.assertNotIn("最後まで", text)
+
+    def test_bulk_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            record = Path(d) / main.BULK_RECORD
+            self.assertTrue(main.load_bulk_record(record))  # ない → チェックあり
+            main.save_bulk_record(record, False)
+            self.assertFalse(main.load_bulk_record(record))
+            main.save_bulk_record(record, True)
+            self.assertTrue(main.load_bulk_record(record))
+            record.write_bytes(b"\xef\xbb\xbf OFF \r\n")  # メモ帳で直されたとき
+            self.assertFalse(main.load_bulk_record(record))
+            record.write_text("いいえ\n", encoding="utf-8")  # off 以外 → チェックあり
+            self.assertTrue(main.load_bulk_record(record))
+            record.write_bytes(b"\xff\xfe\x00")  # 壊れている
+            self.assertTrue(main.load_bulk_record(record))
 
     def test_start_bulk_opens_only_when_completed(self):
         opened, text = self.run_start_bulk(3, True)
