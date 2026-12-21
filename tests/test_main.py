@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -489,6 +490,99 @@ class FolderRecordTest(unittest.TestCase):
             folder, notice = main.initial_folder(record, default)
             self.assertEqual(folder, default)
             self.assertIn("見つからない", notice)
+
+
+class AimsBulkTest(unittest.TestCase):
+    """AIMS-ν の一括登録のチェック（aims_bulk_import.txt）と、術前患者リストの起動。"""
+
+    def test_bulk_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            record = Path(d) / main.BULK_RECORD
+            self.assertTrue(main.load_bulk_record(record))  # ない → チェックあり
+            main.save_bulk_record(record, False)
+            self.assertFalse(main.load_bulk_record(record))
+            main.save_bulk_record(record, True)
+            self.assertTrue(main.load_bulk_record(record))
+            record.write_bytes(b"\xef\xbb\xbf OFF \r\n")  # メモ帳で直されたとき
+            self.assertFalse(main.load_bulk_record(record))
+            record.write_text("いいえ\n", encoding="utf-8")  # off 以外 → チェックあり
+            self.assertTrue(main.load_bulk_record(record))
+            record.write_bytes(b"\xff\xfe\x00")  # 壊れている
+            self.assertTrue(main.load_bulk_record(record))
+
+    def test_aims_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "updater_config.json"
+            default = Path(d) / "既定"
+            self.assertEqual(main.aims_folder(config, default), default)  # ない
+            entry = Path(d) / "AIMS-nu"
+            config.write_text(json.dumps({"local_folder": str(entry), "shared_folder": "x"}), encoding="utf-8")
+            self.assertEqual(main.aims_folder(config, default), entry)
+            config.write_text(json.dumps({"local_folder": "AIMS-nu"}), encoding="utf-8")  # 絶対パスでない
+            self.assertEqual(main.aims_folder(config, default), default)
+            config.write_text(json.dumps({"local_folder": ""}), encoding="utf-8")
+            self.assertEqual(main.aims_folder(config, default), default)
+            config.write_text(json.dumps(["x"]), encoding="utf-8")  # 形が違う
+            self.assertEqual(main.aims_folder(config, default), default)
+            config.write_text("{壊れている", encoding="utf-8")
+            self.assertEqual(main.aims_folder(config, default), default)
+
+    def test_find_pre_op_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "updater_config.json"
+            entry = Path(d) / "AIMS-nu"
+            entry.mkdir()
+            config.write_text(json.dumps({"local_folder": str(entry)}), encoding="utf-8")
+            self.assertIsNone(main.find_pre_op_list(config))  # exe がない
+            (entry / main.AIMS_PROGRAM).write_bytes(b"")
+            self.assertEqual(main.find_pre_op_list(config), entry / main.AIMS_PROGRAM)
+
+    def run_start(self, enabled, count, completed, exe=True, error=None):
+        calls = []
+
+        def launch(args, cwd):
+            calls.append((args, cwd))
+            if error:
+                raise error
+
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "updater_config.json"
+            entry = Path(d) / "AIMS-nu"
+            entry.mkdir()
+            config.write_text(json.dumps({"local_folder": str(entry)}), encoding="utf-8")
+            if exe:
+                (entry / main.AIMS_PROGRAM).write_bytes(b"")
+            with contextlib.redirect_stdout(out):
+                main.start_aims_bulk(enabled, count, completed, config, launch=launch)
+            return calls, out.getvalue(), entry
+
+    def test_start_launches_with_option(self):
+        calls, text, entry = self.run_start(True, 3, True)
+        self.assertEqual(calls, [([str(entry / main.AIMS_PROGRAM), "--bulk-import"], str(entry))])
+        self.assertIn("ログインすると一括登録が自動で始まります", text)
+
+    def test_start_not_launched(self):
+        calls, text, _ = self.run_start(False, 3, False)  # チェックなしを先に見る
+        self.assertEqual(calls, [])
+        self.assertIn("しない設定", text)
+        self.assertNotIn("最後まで", text)
+        calls, text, _ = self.run_start(True, 3, False)  # 途中で止まった・半自動
+        self.assertEqual(calls, [])
+        self.assertIn("最後まで終えていない", text)
+        calls, text, _ = self.run_start(True, 0, True)  # 全員が局所麻酔など
+        self.assertEqual(calls, [])
+        self.assertIn("保存したファイルがない", text)
+        calls, text, _ = self.run_start(True, 3, True, exe=False)
+        self.assertEqual(calls, [])
+        self.assertIn("見つかりませんでした", text)
+        self.assertIn("「一括登録」を押してください", text)
+
+    def test_start_launch_error(self):
+        calls, text, _ = self.run_start(True, 1, True, error=OSError("ダミー"))
+        self.assertEqual(len(calls), 1)
+        self.assertIn("起動できませんでした（OSError）", text)
+        self.assertNotIn("ダミー", text)
 
 
 class CheckFolderTest(unittest.TestCase):
