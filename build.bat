@@ -10,6 +10,9 @@ if not exist "%SCRIPT%.py" (
   echo %SCRIPT%.py not found.
   goto :error
 )
+rem OUT: name of the exe and its folder (main is built as case_export).
+set "OUT=%SCRIPT%"
+if /i "%SCRIPT%"=="main" set "OUT=case_export"
 echo Building %SCRIPT%.py
 where uv >nul 2>nul
 if errorlevel 1 (
@@ -37,6 +40,8 @@ echo [3/4] Generating UI Automation wrappers ...
 rem main is a window app (tkinter): no console window. Other scripts (inspect_ui) keep the console.
 set "GUI_OPTS=--windows-console-mode=force"
 if /i "%SCRIPT%"=="main" set "GUI_OPTS=--windows-console-mode=disable --enable-plugin=tk-inter"
+rem The icon is used twice: embedded in the exe, and next to the exe for the window (main.py).
+if /i "%SCRIPT%"=="main" set "GUI_OPTS=%GUI_OPTS% --windows-icon-from-ico=case_export.ico --include-data-files=case_export.ico=case_export.ico"
 if /i "%SCRIPT%"=="main" (
   "%PY%" -c "import tkinter; tkinter.Tcl()" || (
     echo ERROR: tkinter is not available in %VENV%. Delete %VENV% and run this again.
@@ -46,14 +51,14 @@ if /i "%SCRIPT%"=="main" (
 
 echo [4/4] Building with Nuitka (the first run may take 10+ minutes) ...
 rem Nuitka may fail with "getWindowsShortPathName" if the work folder does not exist yet.
-if not exist "dist\%SCRIPT%.build" mkdir "dist\%SCRIPT%.build"
-"%PY%" -m nuitka --standalone %GUI_OPTS% --assume-yes-for-downloads --remove-output --output-dir=dist --include-package=comtypes --include-package=pywinauto "%SCRIPT%.py" || goto :error
-rem main_settings.bat starts main.exe with --settings (use settings.json); put it next to main.exe.
-if /i "%SCRIPT%"=="main" copy /y "main_settings.bat" "dist\main.dist\" >nul || goto :error
+if not exist "dist\%OUT%.build" mkdir "dist\%OUT%.build"
+"%PY%" -m nuitka --standalone %GUI_OPTS% --assume-yes-for-downloads --remove-output --output-dir=dist --output-folder-name=%OUT% --output-filename=%OUT%.exe --include-package=comtypes --include-package=pywinauto "%SCRIPT%.py" || goto :error
+rem main_settings.bat starts case_export.exe with --settings (use settings.json); put it next to case_export.exe.
+if /i "%SCRIPT%"=="main" copy /y "main_settings.bat" "dist\case_export.dist\" >nul || goto :error
 
 echo.
-echo Done: dist\%SCRIPT%.dist\%SCRIPT%.exe
-echo       (copy the whole dist\%SCRIPT%.dist folder to the target PC)
+echo Done: dist\%OUT%.dist\%OUT%.exe
+echo       (copy the whole dist\%OUT%.dist folder to the target PC)
 pause
 exit /b 0
 

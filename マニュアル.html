@@ -144,7 +144,7 @@
 <main>
 
 <h1>case-export マニュアル</h1>
-<p class="sub">手術予定表の Excel を「症例ファイル」（保存先は選べます）に連番で保存する作業を自動化するツール（v0.5.0）</p>
+<p class="sub">手術予定表の Excel を「症例ファイル」（保存先は選べます）に連番で保存する作業を自動化するツール（v0.5.1）</p>
 
 <nav class="toc">
   <strong>目次</strong>
@@ -195,19 +195,19 @@
 
 <ul>
   <li><strong>使う端末</strong>：電子カルテ（手術予定表発行）と Excel が入った院内の Windows 端末。</li>
-  <li><strong>プログラム</strong>：<code>main.dist</code> フォルダを、フォルダごと端末の好きな場所（例：デスクトップ）に置きます。中の <code>main.exe</code> を起動します。インストールやネット接続は要りません。
-    <ul><li>フォルダの中のファイルを <code>main.exe</code> だけ取り出して動かすことはできません。フォルダのまま使ってください。</li></ul>
+  <li><strong>プログラム</strong>：<code>case_export.dist</code> フォルダを、フォルダごと端末の好きな場所（例：デスクトップ）に置きます。中の <code>case_export.exe</code> を起動します。インストールやネット接続は要りません。
+    <ul><li>フォルダの中のファイルを <code>case_export.exe</code> だけ取り出して動かすことはできません。フォルダのまま使ってください。</li></ul>
   </li>
-  <li><strong>保存先</strong>：初めは <span class="path">デスクトップ\症例ファイル</span>。なければ自動で作ります（デスクトップを OneDrive に移している端末でも、Windows が示すデスクトップに作ります）。ウィンドウの「参照…」でほかのフォルダも選べます。選んだフォルダは <code>main.exe</code> と同じフォルダの <code>save_folder.txt</code> に記録し、次に起動したときもそのフォルダから始めます（そのフォルダがなくなっていたら、<span class="path">デスクトップ\症例ファイル</span> に戻します）。自分で選んだフォルダは自動では作りません。</li>
+  <li><strong>保存先</strong>：初めは <span class="path">デスクトップ\症例ファイル</span>。なければ自動で作ります（デスクトップを OneDrive に移している端末でも、Windows が示すデスクトップに作ります）。ウィンドウの「参照…」でほかのフォルダも選べます。選んだフォルダは <code>case_export.exe</code> と同じフォルダの <code>save_folder.txt</code> に記録し、次に起動したときもそのフォルダから始めます（そのフォルダがなくなっていたら、<span class="path">デスクトップ\症例ファイル</span> に戻します）。自分で選んだフォルダは自動では作りません。</li>
   <li><strong>AIMS-ν の一括登録</strong>：ウィンドウの「保存し終えたら AIMS-ν で一括登録する」にチェックがあると（初めはあり）、自動処理を最後まで終えて 1 件以上保存できたときに、AIMS-ν の術前患者リストを起動します。ログインすると、術前患者リストが一括登録を確認なしで始めます（AIMS-ν 側がこの起動のしかたに対応した版であることが要ります。対応していない版では術前患者リストが開くだけです）。
     <ul>
       <li>保存先は、AIMS-ν の「ファイル ▶ 一括登録のフォルダの設定...」で決めたフォルダと<strong>同じフォルダ</strong>にしておきます（「参照…」で選びます）。違うフォルダだと、AIMS-ν は「フォルダに Excel・JSON ファイルがありません」と出します。</li>
       <li>一括登録は、登録できた Excel を保存先から削除します（登録しなかった Excel は残り、次に「開始」を押したときに削除の確認が出ます）。</li>
       <li>術前患者リストは、この端末の AIMS-ν のフォルダ（AIMS-ν のインストールのときに決めた場所。分からなければ <span class="path">C:\AIMS\AIMS-nu</span>）の <code>pre_op_list.exe</code> を起動します。</li>
-      <li>チェックの状態は <code>main.exe</code> と同じフォルダの <code>aims_bulk_import.txt</code> に記録し、次回も使います。チェックは「開始」を押す前だけ変えられます。</li>
+      <li>チェックの状態は <code>case_export.exe</code> と同じフォルダの <code>aims_bulk_import.txt</code> に記録し、次回も使います。チェックは「開始」を押す前だけ変えられます。</li>
     </ul>
   </li>
-  <li><strong>設定ファイル</strong>：ふだん（<code>main.exe</code> をダブルクリック）は設定ファイルを使わず、毎回 1 行目の位置を測ります（週ごとにダイアログの大きさが変わるため）。位置を記録して次から測らずに済ませたいときは、同じフォルダの <code>main_settings.bat</code> をダブルクリックして起動します。<code>settings.json</code> ができ、次に <code>main_settings.bat</code> から起動したときに使います（フォルダに書き込めない場所に置くと記録できません）。</li>
+  <li><strong>設定ファイル</strong>：ふだん（<code>case_export.exe</code> をダブルクリック）は設定ファイルを使わず、毎回 1 行目の位置を測ります（週ごとにダイアログの大きさが変わるため）。位置を記録して次から測らずに済ませたいときは、同じフォルダの <code>main_settings.bat</code> をダブルクリックして起動します。<code>settings.json</code> ができ、次に <code>main_settings.bat</code> から起動したときに使います（フォルダに書き込めない場所に置くと記録できません）。</li>
 </ul>
 
 <div class="warn">
@@ -220,7 +220,7 @@
 
 <ol class="steps">
   <li>
-    <strong>電子カルテを開き、<code>main.exe</code> をダブルクリックで起動します。</strong><br>
+    <strong>電子カルテを開き、<code>case_export.exe</code> をダブルクリックで起動します。</strong><br>
     画面の右下に case-export のウィンドウが開きます（黒い画面は出ません）。上に保存先と AIMS-ν の一括登録のチェック、その下に「開始」「中止」のボタン、その下に案内の欄があります。
     <div class="screen">保存先: C:\Users\…\Desktop\症例ファイル            [参照…]
 [✓] 保存し終えたら AIMS-ν で一括登録する
@@ -463,7 +463,7 @@ C:\Users\…\Desktop\症例ファイル
     </tr>
     <tr>
       <td>※ 保存先を記録できませんでした（…）。次回は選び直してください。</td>
-      <td><code>main.exe</code> のフォルダに書き込めない。</td>
+      <td><code>case_export.exe</code> のフォルダに書き込めない。</td>
       <td>そのままでも使えます。次回も同じ保存先を使いたければ、書き込める場所（デスクトップなど）にフォルダごと移します。</td>
     </tr>
     <tr>
@@ -478,7 +478,7 @@ C:\Users\…\Desktop\症例ファイル
     </tr>
     <tr>
       <td>※ 一括登録のチェックを記録できませんでした（…）。次回は選び直してください。</td>
-      <td><code>main.exe</code> のフォルダに書き込めない。</td>
+      <td><code>case_export.exe</code> のフォルダに書き込めない。</td>
       <td>そのままでも使えます。次回は選び直すか、書き込める場所にフォルダごと移します。</td>
     </tr>
     <tr>
@@ -503,7 +503,7 @@ C:\Users\…\Desktop\症例ファイル
     </tr>
     <tr>
       <td>※ 1 行目の位置を記録できませんでした（…）。次回も測ります。</td>
-      <td><code>main.exe</code> のフォルダに書き込めない。</td>
+      <td><code>case_export.exe</code> のフォルダに書き込めない。</td>
       <td>そのままでも使えます。毎回測りたくなければ、書き込める場所（デスクトップなど）にフォルダごと移します。</td>
     </tr>
     <tr>
@@ -525,9 +525,9 @@ C:\Users\…\Desktop\症例ファイル
   <li><strong>「※ カーソルを一瞬借りる方法は使えませんでした（…）」と出た</strong>：止まってはいません。マウスで右クリックする方法で続けるので、終わるまでマウスとキーボードに触らないでください。何度も出るときは、かっこの中の理由（患者情報は含みません）を開発担当に伝えてください。</li>
   <li><strong>「※ ○ 行目でカーソルを一瞬借りる方法を使えなかったので（…）、マウスで右クリックします」と出た</strong>：途中から、マウスで右クリックする方法に切り替わりました。止まってはいませんが、ここから終わるまでマウスとキーボードに触らないでください。</li>
   <li><strong>処理が終わってもマウスが動かない</strong>（ふつうは起きません）：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Delete</kbd> を押してから「キャンセル」で戻ると動くようになります。</li>
-  <li><strong>違う行を右クリックするようになった</strong>：もう一度実行して、1 行目の位置を測り直します。<code>main_settings.bat</code> から起動していたときは、<code>main.exe</code> と同じフォルダの <code>settings.json</code> を削除してから起動します（または <code>main.exe</code> をダブルクリックして、毎回測る起動にします）。</li>
+  <li><strong>違う行を右クリックするようになった</strong>：もう一度実行して、1 行目の位置を測り直します。<code>main_settings.bat</code> から起動していたときは、<code>case_export.exe</code> と同じフォルダの <code>settings.json</code> を削除してから起動します（または <code>case_export.exe</code> をダブルクリックして、毎回測る起動にします）。</li>
   <li><strong>途中でやめたい</strong>：「中止」を押します（ウィンドウの × でも止まり、止まってから閉じます）。「中止しました。」と出ます。止まるまで数秒かかることがあります。開いたままの Excel があれば手で閉じてください。マウスが止まった瞬間（カーソルを一瞬借りているとき）に押すと、クリックが患者一覧に入ることがあるので避けてください。</li>
-  <li><strong>「※ 思わぬエラーで止まりました（…）。error_log.txt に記録しました。」と出た</strong>：<code>main.exe</code> と同じフォルダの <code>error_log.txt</code> を開発担当に渡してください。書いてあるのはエラーの種類とプログラムの場所だけで、患者情報は含みません。</li>
+  <li><strong>「※ 思わぬエラーで止まりました（…）。error_log.txt に記録しました。」と出た</strong>：<code>case_export.exe</code> と同じフォルダの <code>error_log.txt</code> を開発担当に渡してください。書いてあるのはエラーの種類とプログラムの場所だけで、患者情報は含みません。</li>
   <li><strong>「画面を開けませんでした」と出て終わった</strong>：ウィンドウを開けませんでした。<code>error_log.txt</code> を開発担当に渡し、前の版（v0.2.1）のフォルダで作業してください。</li>
 </ul>
 
@@ -539,10 +539,11 @@ C:\Users\…\Desktop\症例ファイル
 <table>
   <thead><tr><th>ファイル</th><th>中身</th></tr></thead>
   <tbody>
-    <tr><td><code>main.py</code></td><td>本体（自動処理と半自動。v0.3.0 からウィンドウのアプリ）。exe にすると <code>main.exe</code>。</td></tr>
+    <tr><td><code>main.py</code></td><td>本体（自動処理と半自動。v0.3.0 からウィンドウのアプリ）。exe にすると <code>case_export.exe</code>。</td></tr>
     <tr><td><code>inspect_ui.py</code></td><td>実機の画面の作りを調べるツール（読み取りのみ）。exe にすると <code>inspect_ui.exe</code>。</td></tr>
-    <tr><td><code>build.bat</code></td><td>Windows 用のビルドスクリプト。<code>main</code> をビルドすると <code>main_settings.bat</code> も <code>dist\main.dist</code> にコピーします。</td></tr>
-    <tr><td><code>main_settings.bat</code></td><td><code>main.exe --settings</code> で起動する（<code>settings.json</code> を使う）ためのファイル。<code>main.exe</code> と同じフォルダに置きます。起動するとこのファイルの黒い画面はすぐ閉じます。</td></tr>
+    <tr><td><code>build.bat</code></td><td>Windows 用のビルドスクリプト。<code>main</code> をビルドすると <code>main_settings.bat</code> も <code>dist\case_export.dist</code> にコピーします。</td></tr>
+    <tr><td><code>case_export.ico</code></td><td>exe とウィンドウのアイコン。</td></tr>
+    <tr><td><code>main_settings.bat</code></td><td><code>case_export.exe --settings</code> で起動する（<code>settings.json</code> を使う）ためのファイル。<code>case_export.exe</code> と同じフォルダに置きます。起動するとこのファイルの黒い画面はすぐ閉じます。</td></tr>
     <tr><td><code>tests/</code></td><td>Windows なしで確かめられる部分のテスト。</td></tr>
     <tr><td><code>pyproject.toml</code></td><td>uv のプロジェクト定義（依存は pywin32・pywinauto）。</td></tr>
     <tr><td><code>changelog.md</code></td><td>変更履歴。</td></tr>
@@ -559,7 +560,7 @@ C:\Users\…\Desktop\症例ファイル
 <pre><code>build.bat              （ダブルクリックでも可。main をビルド）
 build.bat inspect_ui   （調査ツールをビルド）</code></pre>
   </li>
-  <li>終わると <code>dist\main.dist\main.exe</code>（または <code>dist\inspect_ui.dist\inspect_ui.exe</code>）ができます。<code>main</code> のときは、同じフォルダに <code>main_settings.bat</code> も入ります。</li>
+  <li>終わると <code>dist\case_export.dist\case_export.exe</code>（または <code>dist\inspect_ui.dist\inspect_ui.exe</code>）ができます。<code>main</code> のときは、同じフォルダに <code>main_settings.bat</code> と、ウィンドウのアイコンの <code>case_export.ico</code> も入ります。</li>
 </ol>
 <ul>
   <li>初回のビルドは 10 分以上かかることがあります。</li>
@@ -570,14 +571,22 @@ build.bat inspect_ui   （調査ツールをビルド）</code></pre>
 
 <h3>持ち込み</h3>
 <ul>
-  <li><code>dist\main.dist</code> フォルダを<strong>フォルダごと</strong>院内端末にコピーします。中の <code>main.exe</code> を起動します。</li>
+  <li><code>dist\case_export.dist</code> フォルダを<strong>フォルダごと</strong>院内端末にコピーします。中の <code>case_export.exe</code> を起動します。</li>
   <li>新しい版を初めて持ち込むときは、前の版のフォルダも残しておき、動かないときに戻せるようにします（v0.3.0 はウィンドウのアプリに変わったため、とくに）。</li>
   <li>新しい版に入れ替えるとき、前の版のフォルダにある <code>save_folder.txt</code>（と <code>aims_bulk_import.txt</code>）を新しいフォルダに移すと、選んだ保存先（と AIMS-ν の一括登録のチェック）を引き継げます。</li>
   <li>新しい版に入れ替えるとき、<code>main_settings.bat</code> から起動している場合は、前の版のフォルダにある <code>settings.json</code> を新しいフォルダに移すと、1 行目の測り直しを省けます（拡大率が同じ場合）。</li>
+  <li><strong>v0.5.0 以前から入れ替えるとき</strong>：v0.5.1 から、フォルダの名前が <code>main.dist</code> から <code>case_export.dist</code> に、exe の名前が <code>main.exe</code> から <code>case_export.exe</code> に変わりました。
+    <ul>
+      <li><code>main.exe</code> へのショートカットやタスクバーのピン留めは作り直します。</li>
+      <li><code>main_settings.bat</code> は新しいフォルダに入っているものを使います。前の版のものを移すと、<code>main.exe</code> を探して起動できません。</li>
+      <li>残しておいた前の版（<code>main.dist</code>）を間違えて起動しないようにします。版はウィンドウの題名で確かめられます。</li>
+      <li>アイコンが古いままに見えるときは、サインインし直すと直ることがあります。</li>
+    </ul>
+  </li>
 </ul>
 
 <h3><code>settings.json</code></h3>
-<p>患者一覧の 1 行目の位置を記録したファイルです。患者情報は含みません。<code>main_settings.bat</code>（<code>main.exe --settings</code>）から起動したときだけ読み書きします。ふだんの起動（<code>main.exe</code> をダブルクリック）では、あっても使いません。</p>
+<p>患者一覧の 1 行目の位置を記録したファイルです。患者情報は含みません。<code>main_settings.bat</code>（<code>case_export.exe --settings</code>）から起動したときだけ読み書きします。ふだんの起動（<code>case_export.exe</code> をダブルクリック）では、あっても使いません。</p>
 <pre><code>{
   "version": 2,
   "dpi": 96,
@@ -648,7 +657,7 @@ inspect_ui.exe --out D:\work   レポートを書き出すフォルダ</code></p
   <li>問い合わせやレポートの共有では、患者名などの患者情報を含めないでください。</li>
 </ul>
 
-<footer>case-export v0.5.0 マニュアル</footer>
+<footer>case-export v0.5.1 マニュアル</footer>
 
 </main>
 </body>

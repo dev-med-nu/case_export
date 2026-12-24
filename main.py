@@ -2,13 +2,13 @@
 連番で保存する（第 3 段階・自動）。
 
 使い方（院内の Windows 端末で、電子カルテを開いた状態で）:
-  1. main.exe を起動すると、ウィンドウが開く。保存先を確かめて（変えるときは「参照…」）「開始」を押す。
-     選んだ保存先は main.exe と同じフォルダの save_folder.txt に記録し、次回もそこから始める。
+  1. case_export.exe を起動すると、ウィンドウが開く。保存先を確かめて（変えるときは「参照…」）「開始」を押す。
+     選んだ保存先は case_export.exe と同じフォルダの save_folder.txt に記録し、次回もそこから始める。
      保存先に前回の NNN.xls があれば、消してよいか聞かれる（既定は「いいえ」）
   2. 手術予定表発行ダイアログを手で開く（「手術依頼箋出力」ボタン。先に開いておいてもよい）
   3. 1 行目の位置を測る（このウィンドウをクリックしてから、マウスを 1 行目に置いて Enter）。
      ふだんは毎回測り、settings.json は読みも作りもしない（週ごとにダイアログの大きさが変わるため）。
-     main_settings.bat（main.exe --settings）から起動したときだけ、settings.json があれば使い、
+     main_settings.bat（case_export.exe --settings）から起動したときだけ、settings.json があれば使い、
      なければ測って記録する（拡大率が変わったら測り直す）
   4. 「自動処理を開始」を押すと、1 行目を選んで一覧の色から行の高さと人数を読み取り、
      1 行目から順に右クリック →「発行プレビュー」→ 保存して Excel を閉じるを人数分繰り返す。
@@ -43,7 +43,7 @@ import traceback
 import warnings
 from pathlib import Path
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 TEMPLATE_PATH = r"C:\SSI\Excel\手術\手術依頼箋.xls"
 DATA_SHEET = "データ"  # 電子カルテが値を書き込むシート
@@ -62,13 +62,13 @@ GRID_CLASS = "AfxOleControl42"  # 患者一覧（中の行は部品として取�
 MENU_CLASS = "#32768"
 MENU_ITEM = "発行プレビュー"
 
-SETTINGS_NAME = "settings.json"  # 1 行目の位置（main.exe と同じフォルダ）
+SETTINGS_NAME = "settings.json"  # 1 行目の位置（case_export.exe と同じフォルダ）
 SETTINGS_VERSION = 2  # 1 は行番号を数えて測っていた形式（測り直す）
 SETTINGS_KEYS = ("dpi", "x", "y")
 SETTINGS_OPTION = "--settings"  # これを付けて起動したときだけ settings.json を使う（main_settings.bat）
 SETTINGS_BAT = "main_settings.bat"
-FOLDER_RECORD = "save_folder.txt"  # 選んだ保存先（main.exe と同じフォルダ。--settings がなくても使う）
-BULK_RECORD = "aims_bulk_import.txt"  # AIMS-ν の一括登録のチェック（on / off。main.exe と同じフォルダ。--settings がなくても使う）
+FOLDER_RECORD = "save_folder.txt"  # 選んだ保存先（case_export.exe と同じフォルダ。--settings がなくても使う）
+BULK_RECORD = "aims_bulk_import.txt"  # AIMS-ν の一括登録のチェック（on / off。case_export.exe と同じフォルダ。--settings がなくても使う）
 # AIMS-ν の術前患者リスト。入口のフォルダ（更新しても変わらない）の pre_op_list.exe をこれ付きで起動すると、ログインのあと
 # 一括登録を確認なしで始める（AIMS-ν の pre_op_list.py の BULK_IMPORT_OPTION）。入口のフォルダは AIMS-ν のインストーラーが
 # Windows のユーザーごとの updater_config.json の local_folder に書く。なければ既定の場所
@@ -76,7 +76,8 @@ AIMS_PROGRAM = "pre_op_list.exe"
 AIMS_BULK_OPTION = "--bulk-import"
 AIMS_CONFIG = Path(".aims_nu") / "updater_config.json"  # ホームフォルダから
 AIMS_DEFAULT_FOLDER = r"C:\AIMS\AIMS-nu"
-ERROR_LOG = "error_log.txt"  # 思わぬエラーの種類と場所（main.exe と同じフォルダ。メッセージは書かない）
+ICON_NAME = "case_export.ico"  # ウィンドウのアイコン（build.bat が case_export.exe と同じフォルダに入れる）
+ERROR_LOG = "error_log.txt"  # 思わぬエラーの種類と場所（case_export.exe と同じフォルダ。メッセージは書かない）
 GUI_TIMEOUT = 30       # ウィンドウが開くまで待つ秒数
 CONFIRM_DELAY_MS = 500  # 「自動処理を開始」を押せるようになるまでの間（Enter の続けての押しで素通りしないように）
 MIN_ROW_HEIGHT = 5   # これより低い行は読み間違いとみなす
@@ -787,7 +788,7 @@ def system_dpi():
 
 
 def program_dir():
-    """main.exe のあるフォルダ（設定ファイルを置く）。"""
+    """case_export.exe のあるフォルダ（設定ファイルを置く）。"""
     return Path(sys.argv[0]).resolve().parent
 
 
@@ -1559,6 +1560,10 @@ class _Window:
     def _build(self):
         tk, root = self.tk, self.root
         root.title(f"case-export v{VERSION}")
+        try:
+            root.iconbitmap(default=str(program_dir() / ICON_NAME))
+        except Exception:
+            pass  # アイコンを読めなくても、tkinter の既定のアイコンのまま続ける
         root.report_callback_exception = self._callback_error
         root.protocol("WM_DELETE_WINDOW", self._on_close)
 

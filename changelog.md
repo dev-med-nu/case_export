@@ -1,3 +1,18 @@
+## case-export v0.5.1
+
+### 変更点
+
+- exe の名前を`main.exe`から`case_export.exe`に、ビルドでできるフォルダを`dist\main.dist`から`dist\case_export.dist`に変えた
+- exe とウィンドウのアイコンを`case_export.ico`にした（読めないときは今までのアイコンのまま動く）
+
+### 注意事項
+
+- 設定を引き継ぐときは、前の版のフォルダの`save_folder.txt`・`aims_bulk_import.txt`（`main_settings.bat`から起動している場合は`settings.json`も）を新しいフォルダに移してください
+- `main_settings.bat`は移さず、新しいフォルダに入っているものを使ってください（前の版のものは`main.exe`を探すので起動できません）
+- `main.exe`へのショートカットやタスクバーのピン留めは作り直してください
+- 前の版のフォルダは動くことを確かめるまで残し、間違えて起動しないようにしてください（版はウィンドウの題名に出ます）
+- アイコンが古いままに見えるときは、サインインし直すと直ることがあります
+
 ## case-export v0.5.0
 
 ### 変更点
