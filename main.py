@@ -43,7 +43,7 @@ import traceback
 import warnings
 from pathlib import Path
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 TEMPLATE_PATH = r"C:\SSI\Excel\手術\手術依頼箋.xls"
 DATA_SHEET = "データ"  # 電子カルテが値を書き込むシート
@@ -76,7 +76,7 @@ AIMS_PROGRAM = "pre_op_list.exe"
 AIMS_BULK_OPTION = "--bulk-import"
 AIMS_CONFIG = Path(".aims_nu") / "updater_config.json"  # ホームフォルダから
 AIMS_DEFAULT_FOLDER = r"C:\AIMS\AIMS-nu"
-ICON_NAME = "case_export.ico"  # ウィンドウのアイコン（build.bat が case_export.exe と同じフォルダに入れる）
+ICON_FILE = Path("icon") / "case_export.ico"  # ウィンドウのアイコン（build.bat が入れる。exe と並ぶと見分けにくいので下のフォルダに置く）
 ERROR_LOG = "error_log.txt"  # 思わぬエラーの種類と場所（case_export.exe と同じフォルダ。メッセージは書かない）
 GUI_TIMEOUT = 30       # ウィンドウが開くまで待つ秒数
 CONFIRM_DELAY_MS = 500  # 「自動処理を開始」を押せるようになるまでの間（Enter の続けての押しで素通りしないように）
@@ -1561,7 +1561,7 @@ class _Window:
         tk, root = self.tk, self.root
         root.title(f"case-export v{VERSION}")
         try:
-            root.iconbitmap(default=str(program_dir() / ICON_NAME))
+            root.iconbitmap(default=str(program_dir() / ICON_FILE))
         except Exception:
             pass  # アイコンを読めなくても、tkinter の既定のアイコンのまま続ける
         root.report_callback_exception = self._callback_error

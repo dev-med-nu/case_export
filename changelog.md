@@ -1,3 +1,9 @@
+## case-export v0.5.2
+
+### 変更点
+
+- ウィンドウのアイコンの`case_export.ico`を、`case_export.exe`の隣ではなく`icon`フォルダに入れるようにした（同じアイコンが並んで見分けにくかったため）
+
 ## case-export v0.5.1
 
 ### 変更点

@@ -40,8 +40,8 @@ echo [3/4] Generating UI Automation wrappers ...
 rem main is a window app (tkinter): no console window. Other scripts (inspect_ui) keep the console.
 set "GUI_OPTS=--windows-console-mode=force"
 if /i "%SCRIPT%"=="main" set "GUI_OPTS=--windows-console-mode=disable --enable-plugin=tk-inter"
-rem The icon is used twice: embedded in the exe, and next to the exe for the window (main.py).
-if /i "%SCRIPT%"=="main" set "GUI_OPTS=%GUI_OPTS% --windows-icon-from-ico=case_export.ico --include-data-files=case_export.ico=case_export.ico"
+rem The icon is used twice: embedded in the exe, and in the icon folder for the window (main.py).
+if /i "%SCRIPT%"=="main" set "GUI_OPTS=%GUI_OPTS% --windows-icon-from-ico=case_export.ico --include-data-files=case_export.ico=icon/case_export.ico"
 if /i "%SCRIPT%"=="main" (
   "%PY%" -c "import tkinter; tkinter.Tcl()" || (
     echo ERROR: tkinter is not available in %VENV%. Delete %VENV% and run this again.
